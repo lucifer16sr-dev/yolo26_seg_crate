@@ -31,6 +31,11 @@ def main() -> None:
         default=None,
         help="Folder/file for prediction (default: test/images if present, else train/images)",
     )
+    parser.add_argument(
+        "--predict-only",
+        action="store_true",
+        help="Skip training and only run prediction with the specified model",
+    )
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent
@@ -40,6 +45,41 @@ def main() -> None:
 
     if not data_path.exists():
         raise FileNotFoundError(f"Dataset yaml not found: {data_path}")
+
+    if args.predict_only:
+        if args.model == "yolo26n.pt":
+            default_best = root / "runs" / "yolo26_train" / "weights" / "best.pt"
+            if default_best.exists():
+                args.model = str(default_best)
+                print(f"Found trained weights: {default_best}")
+
+        print(f"Requested prediction model: {args.model}")
+        try:
+            predict_model = YOLO(args.model)
+        except Exception as exc:
+            fallback_model = "yolo11n.pt"
+            print(
+                f"Could not load '{args.model}' ({exc}). Falling back to '{fallback_model}'."
+            )
+            predict_model = YOLO(fallback_model)
+
+        source = pick_predict_source(root, args.predict_source)
+        if not source.exists():
+            raise FileNotFoundError(f"Prediction source does not exist: {source}")
+
+        print(f"Running prediction on: {source}")
+        pred_results = predict_model.predict(
+            source=str(source),
+            save=True,
+            project=str(root / "runs"),
+            name="yolo26_predict",
+            conf=0.25,
+        )
+
+        print("Done.")
+        if pred_results:
+            print(f"Predict outputs: {pred_results[0].save_dir}")
+        return
 
     print(f"Using dataset yaml: {data_path}")
     print(f"Requested model: {args.model}")
