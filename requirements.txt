@@ -1,0 +1,10 @@
+numpy
+ultralytics
+opencv-python
+tqdm 
+pillow
+pydantic
+pyyaml
+torch 
+torchvision 
+torchaudio 
