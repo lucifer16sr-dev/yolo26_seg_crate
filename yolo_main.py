@@ -51,6 +51,60 @@ def draw_boxes(img, boxes, names):
     return img
 
 # -----------------------------
+# POST PROCESS FOR DUPLICATED BBOX
+# -----------------------------
+
+def iou(box1, box2):
+    x1 = max(box1[0], box2[0])
+    y1 = max(box1[1], box2[1])
+    x2 = min(box1[2], box2[2])
+    y2 = min(box1[3], box2[3])
+
+    inter_w = max(0, x2 - x1)
+    inter_h = max(0, y2 - y1)
+    inter_area = inter_w * inter_h
+
+    area1 = (box1[2] - box1[0]) * (box1[3] - box1[1])
+    area2 = (box2[2] - box2[0]) * (box2[3] - box2[1])
+
+    union = area1 + area2 - inter_area + 1e-9
+
+    return inter_area / union
+
+
+def remove_duplicate_boxes(boxes, iou_thresh=0.9):
+    """
+    boxes: numpy array [x1,y1,x2,y2,conf,cls]
+    Removes duplicates when IoU >= threshold,
+    keeping highest confidence box.
+    """
+
+    if len(boxes) == 0:
+        return boxes
+
+    # sort by confidence descending
+    boxes = sorted(boxes, key=lambda x: x[4], reverse=True)
+
+    keep = []
+
+    for box in boxes:
+        keep_box = True
+
+        for k in keep:
+            # optional: only compare same class
+            if int(box[5]) != int(k[5]):
+                continue
+
+            if iou(box, k) >= iou_thresh:
+                keep_box = False
+                break
+
+        if keep_box:
+            keep.append(box)
+
+    return np.array(keep, dtype=np.float32)
+
+# -----------------------------
 # EXPORT TEXT
 # -----------------------------
 
@@ -125,7 +179,11 @@ class Predictor:
 
         infer_time = (time.time() - start) * 1000  # ms
 
+        # boxes = results.boxes.data.cpu().numpy() if results.boxes is not None else []
         boxes = results.boxes.data.cpu().numpy() if results.boxes is not None else []
+
+        if len(boxes) > 0:
+            boxes = remove_duplicate_boxes(boxes, iou_thresh=0.9)
 
         c0 = 0
         c1 = 0
