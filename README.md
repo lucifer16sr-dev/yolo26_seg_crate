@@ -116,9 +116,7 @@ python yolo_main.py ^
 predict/
  └── crate_test/
       ├── image1.jpg
-      ├── image1.txt
       ├── image2.jpg
-      ├── image2.txt
       └── results.csv
 
 ## Output details
@@ -126,14 +124,17 @@ predict/
 Images:
 - Bounding boxes drawn using custom OpenCV renderer
 
-TXT files:
-- YOLO format:
-  class x_center y_center width height
-
 CSV file includes:
 - image name
 - inference time (ms)
 - class-wise object counts
+
+## TXT FILE OUTPUT
+The text files are saved in the source directory for further manual refinement of the training data. You can use local tools to refine the dataset.
+
+TXT files:
+- YOLO format:
+  class x_center y_center width height
 
 # ⚡ 5. Continuous Improvement Loop
 
@@ -164,9 +165,9 @@ train_yolo.bat
 
 This pipeline eliminates manual labeling from scratch by:
 
-👉 Using AI predictions as annotation base  
-👉 Continuously improving dataset quality  
-👉 Increasing mAP over each iteration  
+👉 Using trained model predictions as the base for annotations
+👉 Continuously improving dataset quality
+👉 Increasing mAP with each iteration as more data is prepared
 
 # 📈 Result
 

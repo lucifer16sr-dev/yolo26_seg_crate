@@ -34,7 +34,7 @@ def draw_boxes(img, boxes, names):
 
         color = (0, 255, 0) if cls == 0 else (0, 0, 255)
 
-        cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
+        cv2.rectangle(img, (x1, y1), (x2, y2), color, 1)
 
         label = f"{names.get(cls, cls)} {conf:.2f}"
         cv2.putText(
@@ -72,11 +72,23 @@ def iou(box1, box2):
     return inter_area / union
 
 
-def remove_duplicate_boxes(boxes, iou_thresh=0.9):
+def center_distance(box1, box2):
+    c1x = (box1[0] + box1[2]) / 2
+    c1y = (box1[1] + box1[3]) / 2
+    c2x = (box2[0] + box2[2]) / 2
+    c2y = (box2[1] + box2[3]) / 2
+
+    return ((c1x - c2x) ** 2 + (c1y - c2y) ** 2) ** 0.5
+
+
+def remove_duplicate_boxes(
+    boxes,
+    iou_thresh=0.6,
+    dist_thresh=0.05,   # normalized-ish relative threshold
+):
     """
-    boxes: numpy array [x1,y1,x2,y2,conf,cls]
-    Removes duplicates when IoU >= threshold,
-    keeping highest confidence box.
+    Hybrid NMS:
+    - IoU + center distance + confidence ranking
     """
 
     if len(boxes) == 0:
@@ -91,11 +103,18 @@ def remove_duplicate_boxes(boxes, iou_thresh=0.9):
         keep_box = True
 
         for k in keep:
-            # optional: only compare same class
+
+            # same class only
             if int(box[5]) != int(k[5]):
                 continue
 
-            if iou(box, k) >= iou_thresh:
+            # IoU suppression
+            if iou(box, k) > iou_thresh:
+                keep_box = False
+                break
+
+            # center-distance suppression (extra safety)
+            if center_distance(box, k) < dist_thresh:
                 keep_box = False
                 break
 
@@ -108,24 +127,44 @@ def remove_duplicate_boxes(boxes, iou_thresh=0.9):
 # EXPORT TEXT
 # -----------------------------
 
-def save_yolo_txt(output_path, boxes):
+def save_yolo_txt(output_path, boxes, img_shape):
     """
-    Save detections in YOLO format:
+    Save detections in YOLO format (normalized):
     class x_center y_center width height
     """
+
+    h, w = img_shape[:2]
+
     with open(output_path, "w") as f:
         for b in boxes:
             cls = int(b[5])
             x1, y1, x2, y2 = b[:4]
 
-            # convert to YOLO format (assuming image coords)
-            w = x2 - x1
-            h = y2 - y1
-            xc = x1 + w / 2
-            yc = y1 + h / 2
+            # pixel coords → center format
+            xc = (x1 + x2) / 2.0
+            yc = (y1 + y2) / 2.0
+            bw = x2 - x1
+            bh = y2 - y1
 
-            f.write(f"{cls} {xc:.6f} {yc:.6f} {w:.6f} {h:.6f}\n")
+            # normalize
+            xc /= w
+            yc /= h
+            bw /= w
+            bh /= h
 
+            f.write(f"{cls} {xc:.6f} {yc:.6f} {bw:.6f} {bh:.6f}\n")
+
+def save_classes_txt(output_dir, names_dict):
+    """
+    Save class names used by the model into classes.txt
+    """
+
+    classes_path = output_dir / "classes.txt"
+
+    # ensure correct order by class index
+    with open(classes_path, "w") as f:
+        for i in sorted(names_dict.keys()):
+            f.write(f"{names_dict[i]}\n")
 
 # -----------------------------
 # PREDICT DIR VERSIONING
@@ -171,6 +210,7 @@ class Predictor:
             source=img,
             conf=self.conf,
             device=self.device,
+            iou=0.5,
             stream=True,
             verbose=False,
             augment=False,
@@ -183,7 +223,11 @@ class Predictor:
         boxes = results.boxes.data.cpu().numpy() if results.boxes is not None else []
 
         if len(boxes) > 0:
-            boxes = remove_duplicate_boxes(boxes, iou_thresh=0.9)
+            boxes = remove_duplicate_boxes(
+                        boxes,
+                        iou_thresh=0.6,
+                        dist_thresh=0.03
+                    )
 
         c0 = 0
         c1 = 0
@@ -265,6 +309,8 @@ def run_prediction(args):
     output_dir = get_unique_output_dir(base_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    save_classes_txt(source, predictor.names)
+
     csv_path = output_dir / "results.csv"
 
     image_files = list(source.glob("*.*"))
@@ -274,7 +320,7 @@ def run_prediction(args):
 
     for img_path in image_files:
         annotated, c0, c1, t, boxes = predictor.infer_image(img_path)
-
+        
         if annotated is None:
             continue
 
@@ -284,8 +330,9 @@ def run_prediction(args):
         out_img = output_dir / img_path.name
         cv2.imwrite(str(out_img), annotated)
 
-        txt_path = output_dir / f"{img_path.stem}.txt"
-        save_yolo_txt(txt_path, boxes)
+        # txt_path = output_dir / f"{img_path.stem}.txt"
+        txt_path = source / f"{img_path.stem}.txt"
+        save_yolo_txt(txt_path, boxes, annotated.shape)
 
         rows.append([img_path.name, f"{t:.2f}", c0, c1])
 
